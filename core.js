@@ -332,6 +332,32 @@
     return { byPos: byPos, played: byPos.size, unplayed: 960 - byPos.size, repeated: repeated, max: max };
   }
 
+  /* ---------- Saved dataset (data.json committed to the repo) ---------- */
+
+  function buildDataset(files, slim) {
+    var games = {};
+    files.forEach(function (f) { f.sheets.forEach(function (s) { s.ids.forEach(function (id) { if (slim[id]) games[id] = slim[id]; }); }); });
+    return {
+      version: 1, generated: new Date().toISOString(),
+      files: files.map(function (f) {
+        return { name: f.name, season: f.season, sheets: f.sheets.map(function (s) { return { group: s.group, ids: s.ids }; }) };
+      }),
+      games: games
+    };
+  }
+
+  function parseDataset(d) {
+    if (!d || d.version !== 1 || !Array.isArray(d.files) || !d.games || typeof d.games !== 'object') throw new Error('data.json is not in the expected format');
+    return d;
+  }
+
+  // A newly uploaded season replaces the saved one with the same name; other seasons stay.
+  function mergeFiles(existing, incoming) {
+    var names = {};
+    incoming.forEach(function (f) { names[f.season] = true; });
+    return existing.filter(function (f) { return !names[f.season]; }).concat(incoming);
+  }
+
   /* ---------- Sample data for trying the page without Lichess ---------- */
 
   function mulberry32(a) {
@@ -404,6 +430,6 @@
     seasonFromFilename: seasonFromFilename, parseGamesText: parseGamesText, fetchGames: fetchGames,
     slimGame: slimGame, buildGame: buildGame, completed: completed, groupBy: groupBy,
     aggregate: aggregate, recordFor: recordFor, playerStats: playerStats, positionStats: positionStats,
-    generateSample: generateSample
+    generateSample: generateSample, buildDataset: buildDataset, parseDataset: parseDataset, mergeFiles: mergeFiles
   };
 });

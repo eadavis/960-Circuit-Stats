@@ -89,26 +89,33 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
 .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
 .row > * { min-width: 0; }
 a { color: var(--accent); }
+.owner > summary { cursor: pointer; color: var(--muted); padding: 4px 0; width: fit-content; }
+.owner[open] > summary { margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>Chess960 League Stats</h1>
-    <p class="sub">Load one spreadsheet per season. Every Lichess game link in the sheets is looked up, then counted by season, group, player and starting position.</p>
+    <p class="sub">Results from every Lichess game in the league, counted by season, group, player and starting position.</p>
   </header>
 
+  <details class="owner" id="owner">
+  <summary>Update the data</summary>
   <section class="drop" id="drop">
     <div class="bar" style="justify-content:center">
       <input type="file" id="files" accept=".xlsx,.xls,.csv,.ods" multiple hidden>
       <button class="primary" id="pick" type="button">Choose spreadsheets</button>
       <button id="sample" type="button">Try sample data</button>
+      <button id="export" type="button" hidden>Download data.json</button>
       <button id="clear" type="button">Clear saved data</button>
     </div>
     <p>Drop .xlsx or .csv files here. Each file is a season, named after the file. Each tab is a group. A CSV counts as one group.</p>
-    <p class="note">Games are fetched from the Lichess API in this browser. Fetched games are cached here so reloads are instant.</p>
+    <p class="note">Uploading a season replaces that season in the data shown here. Then download data.json and commit it to the repository so everyone sees the update.</p>
   </section>
+  </details>
   <div id="status" class="status" role="status"></div>
+  <div id="stamp" class="note"></div>
 
   <div id="app" hidden>
     <div class="bar" style="justify-content:space-between; margin-bottom:12px">
@@ -127,7 +134,7 @@ a { color: var(--accent); }
   var C = window.C960;
   var $ = function (id) { return document.getElementById(id); };
   var CACHE_KEY = 'c960-games-v1';
-  var state = { files: [], slim: {}, games: [], tab: 'overview', player: null, pos: null, sort: {}, q: '' };
+  var state = { files: [], slim: {}, games: [], tab: 'overview', sample: false, player: null, pos: null, sort: {}, q: '' };
 
   /* ---------- helpers ---------- */
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -201,7 +208,7 @@ a { color: var(--accent); }
       if (!files.length) { status('No Lichess links found in those files.', true); return; }
       var all = [], seen = {};
       files.forEach(function (f) { f.sheets.forEach(function (s) { s.ids.forEach(function (id) { if (!seen[id]) { seen[id] = 1; all.push(id); } }); }); });
-      var cache = loadCache();
+      var cache = Object.assign({}, loadCache(), state.slim);
       var need = all.filter(function (id) { return !cache[id]; });
       var missing = [];
       if (need.length) {
@@ -214,15 +221,18 @@ a { color: var(--accent); }
         missing = res.missing;
         saveCache(cache);
       }
+      if (state.sample) { state.files = []; state.slim = {}; state.sample = false; cache = Object.assign({}, loadCache(), cache); }
       state.slim = cache;
-      state.files = files;
+      state.files = C.mergeFiles(state.files, files);
       rebuild();
+      $('export').hidden = false;
+      $('stamp').textContent = '';
       var notes = [];
       var nonStd = state.games.filter(function (g) { return g.pos === null; }).length;
       if (missing.length) notes.push(missing.length + ' links could not be found on Lichess');
       if (nonStd) notes.push(nonStd + ' games did not start from a Chess960 position');
       if (empty.length) notes.push(empty.length + ' files had no Lichess links');
-      status('Loaded ' + state.games.length + ' games from ' + files.length + ' seasons.' + (notes.length ? ' ' + notes.join('; ') + '.' : ''), !!notes.length);
+      status('Loaded ' + state.games.length + ' games from ' + state.files.length + ' seasons. Download data.json to publish this update.' + (notes.length ? ' ' + notes.join('; ') + '.' : ''), !!notes.length);
       show();
     } catch (e) {
       status('Something went wrong: ' + e.message + '. If this page is not served from GitHub Pages or a local server, the browser may be blocking requests to Lichess.', true);
@@ -234,6 +244,8 @@ a { color: var(--accent); }
     state.slim = {};
     s.games.forEach(function (g) { state.slim[g.id] = C.slimGame(g); });
     state.files = s.files;
+    state.sample = true;
+    $('export').hidden = true;
     rebuild();
     status('Showing generated sample games. Nothing here is real league data.');
     show();
@@ -410,6 +422,15 @@ a { color: var(--accent); }
   $('files').addEventListener('change', function (e) { handleFiles(e.target.files); e.target.value = ''; });
   $('sample').addEventListener('click', loadSample);
   $('clear').addEventListener('click', function () { try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* ignore */ } status('Saved game data cleared.'); });
+  $('export').addEventListener('click', function () {
+    var data = C.buildDataset(state.files, state.slim);
+    var blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'data.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    status('Saved data.json. Replace the file in your repository with it and commit.');
+  });
   var drop = $('drop');
   ['dragenter', 'dragover'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
   ['dragleave', 'drop'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
@@ -446,7 +467,20 @@ a { color: var(--accent); }
     }
   });
 
-  // Games already cached from an earlier visit stay in storage; the cache is used the next time files load.
+  // Everyone sees the data committed to the repository as data.json.
+  fetch('data.json', { cache: 'no-cache' }).then(function (r) {
+    if (!r.ok) throw new Error('no data file');
+    return r.json();
+  }).then(function (d) {
+    d = C.parseDataset(d);
+    state.files = d.files; state.slim = d.games;
+    rebuild();
+    if (!state.games.length) throw new Error('empty');
+    $('export').hidden = false;
+    $('stamp').textContent = 'Data last updated ' + new Date(d.generated).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) + '.';
+    show();
+  }).catch(function () { $('owner').open = true; });
+
   if (location.protocol === 'file:') status('Tip: open this page through a local server or GitHub Pages so the browser can reach Lichess. Sample data works either way.');
 })();
 </script>

@@ -168,3 +168,19 @@ test('sample data runs through the full pipeline', () => {
   assert.ok(a.repeatedPositions > 0);
   assert.deepStrictEqual(C.generateSample(1).games[0], s.games[0]);
 });
+
+test('dataset round trip and season merge', () => {
+  const s = C.generateSample(2);
+  const slim = {};
+  s.games.forEach(g => { slim[g.id] = C.slimGame(g); });
+  slim.extra000 = C.slimGame({ id: 'extra000' }); // not referenced by any sheet
+  const ds = C.parseDataset(JSON.parse(JSON.stringify(C.buildDataset(s.files, slim))));
+  assert.strictEqual(Object.keys(ds.games).length, 180);
+  assert.ok(!ds.games.extra000);
+  assert.strictEqual(ds.files.length, 3);
+  assert.throws(() => C.parseDataset({ version: 2 }));
+  const incoming = [{ name: 'Season 2 (sample).xlsx', season: 'Season 2 (sample)', sheets: [{ group: 'New', ids: ['x'] }] }];
+  const merged = C.mergeFiles(ds.files, incoming);
+  assert.strictEqual(merged.length, 3);
+  assert.strictEqual(merged.filter(f => f.season === 'Season 2 (sample)')[0].sheets[0].group, 'New');
+});

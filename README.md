@@ -13,6 +13,17 @@ A static page that reads season spreadsheets full of Lichess game links and repo
 
 Games that are aborted or unfinished are left out of the stats. Games that do not start from a Chess960 position are counted but have no position number, and the status line says how many there are.
 
+## Sharing the stats with everyone
+
+The site shows whatever is in `data.json` in the repository, so visitors need no login and no spreadsheets. To update it:
+
+1. Open the site on your computer (see "Run it locally") and expand "Update the data".
+2. Choose the spreadsheet(s) for the season(s) that changed. A season you upload replaces the saved one with the same file name, and other seasons stay.
+3. Click "Download data.json".
+4. Replace `data.json` in the repository with the new file and commit. GitHub Pages republishes in a minute or two.
+
+Fetched games are stored in `data.json`, so visitors never contact Lichess.
+
 ## Run it locally
 
 Lichess blocks nothing by origin, but browsers will not let a page opened as `file://` reach it, so serve the folder:
@@ -44,5 +55,6 @@ The spreadsheet library (SheetJS) loads from cdnjs. Spreadsheets are read in the
 
 ## Files
 
+- `data.json`: the saved league data that visitors see (you create it with the Download button).
 - `index.html`: the page and its views (Overview, Seasons, Groups, Players, Positions).
 - `core.js`: position numbering, link extraction, Lichess fetching and all statistics. Used by the page and by the tests.
