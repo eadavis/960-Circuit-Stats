@@ -30,7 +30,7 @@
 * { box-sizing: border-box; }
 body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); padding-block: 20px 48px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-.wrap { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.wrap { max-width: 3000px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
 h2 { font-size: 1.05rem; margin: 0 0 10px; }
 .sub { color: var(--muted); margin: 2px 0 0; }
@@ -69,7 +69,18 @@ th[aria-sort="ascending"]::after { content: " ▲"; } th[aria-sort="descending"]
 tr:last-child td { border-bottom: 0; }
 tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
-.grid960 { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px; }
+.grid960 { display: grid; grid-template-columns: repeat(auto-fill, minmax(20px, 1fr)); gap: 2px; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.stack > div { min-width: 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+.playlayout, .poslayout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+.poslayout > div, .playlayout > div { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+#pdetail:empty { display: none; }
+@media (min-width: 1300px) {
+  .poslayout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .playlayout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .playlayout > #pdetail { position: sticky; top: 12px; }
+}
 .grid960 i { aspect-ratio: 1; border-radius: 2px; background: var(--heat0); cursor: pointer; }
 .grid960 i[data-c="1"] { background: var(--heat1); } .grid960 i[data-c="2"] { background: var(--heat2); }
 .grid960 i[data-c="3"] { background: var(--heat3); } .grid960 i[data-c="4"] { background: var(--heat4); }
@@ -106,7 +117,6 @@ a { color: var(--accent); }
     <div class="bar" style="justify-content:center">
       <input type="file" id="files" accept=".xlsx,.xls,.csv,.ods" multiple hidden>
       <button class="primary" id="pick" type="button">Choose spreadsheets</button>
-      <button id="sample" type="button">Try sample data</button>
       <button id="export" type="button" hidden>Download data.json</button>
       <button id="clear" type="button">Clear saved data</button>
     </div>
@@ -134,7 +144,7 @@ a { color: var(--accent); }
   var C = window.C960;
   var $ = function (id) { return document.getElementById(id); };
   var CACHE_KEY = 'c960-games-v1';
-  var state = { files: [], slim: {}, games: [], tab: 'overview', sample: false, player: null, pos: null, sort: {}, q: '' };
+  var state = { files: [], slim: {}, games: [], tab: 'overview', player: null, pos: null, sort: {}, q: '' };
 
   /* ---------- helpers ---------- */
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -221,7 +231,6 @@ a { color: var(--accent); }
         missing = res.missing;
         saveCache(cache);
       }
-      if (state.sample) { state.files = []; state.slim = {}; state.sample = false; cache = Object.assign({}, loadCache(), cache); }
       state.slim = cache;
       state.files = C.mergeFiles(state.files, files);
       rebuild();
@@ -237,18 +246,6 @@ a { color: var(--accent); }
     } catch (e) {
       status('Something went wrong: ' + e.message + '. If this page is not served from GitHub Pages or a local server, the browser may be blocking requests to Lichess.', true);
     }
-  }
-
-  function loadSample() {
-    var s = C.generateSample(960);
-    state.slim = {};
-    s.games.forEach(function (g) { state.slim[g.id] = C.slimGame(g); });
-    state.files = s.files;
-    state.sample = true;
-    $('export').hidden = true;
-    rebuild();
-    status('Showing generated sample games. Nothing here is real league data.');
-    show();
   }
 
   /* ---------- views ---------- */
@@ -274,7 +271,7 @@ a { color: var(--accent); }
     return '<div class="kpis">' + kpi(a.games, 'Games played') + kpi(a.players.size, 'Players') +
       kpi(a.uniquePositions, 'Different positions') + kpi(a.repeatedPositions, 'Positions played more than once') +
       kpi(a.avgMoves.toFixed(1), 'Average moves') + kpi(pct(a.whiteScore), 'White score') + '</div>' +
-      '<div class="card"><h2>Results</h2>' + splitBar(a.whiteWins, a.draws, a.blackWins) + LEGEND +
+      '<div class="cards"><div class="card"><h2>Results</h2>' + splitBar(a.whiteWins, a.draws, a.blackWins) + LEGEND +
       '<p class="note" style="margin:10px 0 0">' + Object.keys(a.terminations).sort().map(function (k) { return esc(k) + ' ' + a.terminations[k]; }).join(' · ') + '</p></div>';
   }
 
@@ -286,7 +283,7 @@ a { color: var(--accent); }
       '<div class="card"><h2>Position coverage</h2><p style="margin:0 0 8px"><b class="num">' + ps.played + '</b> of 960 positions have been played, <b class="num">' + ps.unplayed + '</b> remain.' +
       (ps.max ? ' Most played: position ' + pn(ps.max.pos) + ' (<span class="mono">' + ps.max.backRank + '</span>), ' + ps.max.count + ' times.' : '') + '</p>' +
       '<div class="split" title="Played"><i style="width:' + ps.played / 9.6 + '%;background:var(--accent)"></i></div></div>' +
-      '<div class="card"><h2>Seasons</h2><p class="note" style="margin:0">' + seasons.size + ' seasons loaded: ' + Array.from(seasons.keys()).map(esc).join(', ') + '</p></div></div>';
+      '<div class="card"><h2>Seasons</h2><p class="note" style="margin:0">' + seasons.size + ' seasons loaded: ' + Array.from(seasons.keys()).map(esc).join(', ') + '</p></div></div></div>';
   }
 
   function splitTable(id, keyFn, label) {
@@ -336,7 +333,7 @@ a { color: var(--accent); }
       { k: 'mv', h: 'Avg moves', v: function (r) { return r.avgMoves; }, f: function (r) { return r.avgMoves.toFixed(1); } }
     ];
     var out = '<div class="panel"><h2 style="margin:0">Every player</h2><p class="note" style="margin:0">Select a player to see their record by season and against each opponent.</p>' +
-      table('players', cols, ps, { sortKey: 'pct', sortDir: -1, click: true }) + '<div id="pdetail"></div></div>';
+      '<div class="playlayout"><div>' + table('players', cols, ps, { sortKey: 'pct', sortDir: -1, click: true }) + '</div><div id="pdetail"></div></div></div>';
     state.playerRows = ps;
     return out;
   }
@@ -366,7 +363,7 @@ a { color: var(--accent); }
       { k: 'd', h: 'D', v: function (r) { return r.d; }, f: function (r) { return r.d; } },
       { k: 'l', h: 'L', v: function (r) { return r.l; }, f: function (r) { return r.l; } }
     ], p.opponents, { sortKey: 'g', sortDir: -1 });
-    return '<div class="card"><h2>' + esc(p.name) + '</h2><div class="two"><div><h2>By season</h2>' + rc('pseason', 'Season', recRows(bySeason)) +
+    return '<div class="card"><h2>' + esc(p.name) + '</h2><div class="stack"><div><h2>By season</h2>' + rc('pseason', 'Season', recRows(bySeason)) +
       '</div><div><h2>By group</h2>' + rc('pgroup', 'Season / group', recRows(byGroup)) + '</div></div><h2 style="margin-top:16px">Opponents</h2>' + opp + '</div>';
   }
 
@@ -410,17 +407,16 @@ a { color: var(--accent); }
         }).join('') + '</ul>' : '<p class="note">Not played yet.</p>') + '</div></div></div>';
     }
     return '<div class="panel"><div class="kpis">' + kpi(ps.played, 'Played') + kpi(ps.unplayed, 'Not yet played') + kpi(ps.repeated, 'Played more than once') + kpi(ps.max ? ps.max.count : 0, 'Most plays of one position') + '</div>' +
-      '<div class="card"><h2>All 960 positions</h2><div class="grid960" id="grid">' + cells + '</div>' +
+      '<div class="poslayout"><div><div class="card"><h2>All 960 positions</h2><div class="grid960" id="grid">' + cells + '</div>' +
       '<div class="legend"><span><em style="background:var(--heat0)"></em>Not played</span><span><em style="background:var(--heat1)"></em>Once</span><span><em style="background:var(--heat2)"></em>Twice</span><span><em style="background:var(--heat3)"></em>Three times</span><span><em style="background:var(--heat4)"></em>Four or more</span></div></div>' +
-      detail +
+      detail + '</div><div>' +
       '<div><input type="search" id="posq" value="' + esc(state.q) + '" aria-label="Search by number or back rank" aria-describedby="posqhelp" style="width:100%; max-width:320px"><div class="note" id="posqhelp" style="margin-top:4px">Search by number or back rank</div></div>' +
-      table('positions', cols, rows, { sortKey: 'count', sortDir: -1, click: true }) + '</div>';
+      table('positions', cols, rows, { sortKey: 'count', sortDir: -1, click: true }) + '</div></div></div>';
   }
 
   /* ---------- events ---------- */
   $('pick').addEventListener('click', function () { $('files').click(); });
   $('files').addEventListener('change', function (e) { handleFiles(e.target.files); e.target.value = ''; });
-  $('sample').addEventListener('click', loadSample);
   $('clear').addEventListener('click', function () { try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* ignore */ } status('Saved game data cleared.'); });
   $('export').addEventListener('click', function () {
     var data = C.buildDataset(state.files, state.slim);
@@ -481,7 +477,7 @@ a { color: var(--accent); }
     show();
   }).catch(function () { $('owner').open = true; });
 
-  if (location.protocol === 'file:') status('Tip: open this page through a local server or GitHub Pages so the browser can reach Lichess. Sample data works either way.');
+  if (location.protocol === 'file:') status('Tip: open this page through a local server or GitHub Pages so the browser can reach Lichess.');
 })();
 </script>
 </body>
