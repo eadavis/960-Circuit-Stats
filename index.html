@@ -81,6 +81,17 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
   .playlayout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
   .playlayout > #pdetail { position: sticky; top: 12px; }
 }
+/* Wide screens: content uses the middle two thirds (a sixth of the width on each side). */
+@media (min-width: 1920px) {
+  .wrap { max-width: none; width: 66.667vw; }
+  .poslayout, .playlayout { grid-template-columns: minmax(0, 1fr); }
+  .playlayout > #pdetail { position: static; }
+}
+@media (min-width: 2400px) {
+  .poslayout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .playlayout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .playlayout > #pdetail { position: sticky; top: 12px; }
+}
 .grid960 i { aspect-ratio: 1; border-radius: 2px; background: var(--heat0); cursor: pointer; }
 .grid960 i[data-c="1"] { background: var(--heat1); } .grid960 i[data-c="2"] { background: var(--heat2); }
 .grid960 i[data-c="3"] { background: var(--heat3); } .grid960 i[data-c="4"] { background: var(--heat4); }
