@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chess960 League Stats</title>
+<style>
+/* Layout: slim header with upload bar, tab row, then one scrollable panel per view. Tables scroll inside their own wrapper. */
+:root {
+  --bg: #f6f5f2; --surface: #ffffff; --fg: #1d2420; --muted: #5d675f; --line: #dcdad2;
+  --accent: #1f6b4f; --accent-fg: #ffffff; --white-c: #c9a24a; --black-c: #2f3a35; --draw-c: #8f9a92;
+  --heat0: #ebeae4; --heat1: #bcdccb; --heat2: #6fb08f; --heat3: #2f7f5d; --heat4: #14503a; --warn: #a2551c;
+  --font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121714; --surface: #1a211d; --fg: #e8ece8; --muted: #9aa69d; --line: #2b352f;
+    --accent: #5cbf93; --accent-fg: #0d1511; --white-c: #d9b45c; --black-c: #6f7f76; --draw-c: #55615a;
+    --heat0: #202823; --heat1: #274a39; --heat2: #357a58; --heat3: #4aa27a; --heat4: #8fdcb8; --warn: #e0925a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121714; --surface: #1a211d; --fg: #e8ece8; --muted: #9aa69d; --line: #2b352f;
+  --accent: #5cbf93; --accent-fg: #0d1511; --white-c: #d9b45c; --black-c: #6f7f76; --draw-c: #55615a;
+  --heat0: #202823; --heat1: #274a39; --heat2: #357a58; --heat3: #4aa27a; --heat4: #8fdcb8; --warn: #e0925a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.sub { color: var(--muted); margin: 2px 0 0; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 0.88em; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button, select, input[type="search"] { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
+button { cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 18px; background: var(--surface); text-align: center; }
+.drop.over { border-color: var(--accent); }
+.drop p { margin: 4px 0; color: var(--muted); }
+.status { color: var(--muted); min-height: 1.4em; }
+.status.err { color: var(--warn); }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.panel { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.kpi b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.kpi span { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+.split { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--line); min-width: 80px; }
+.split i { display: block; height: 100%; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 0.85rem; margin-top: 6px; }
+.legend em { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+.tw { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); cursor: pointer; user-select: none; }
+th[aria-sort="ascending"]::after { content: " ▲"; } th[aria-sort="descending"]::after { content: " ▼"; }
+tr:last-child td { border-bottom: 0; }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+.grid960 { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px; }
+.grid960 i { aspect-ratio: 1; border-radius: 2px; background: var(--heat0); cursor: pointer; }
+.grid960 i[data-c="1"] { background: var(--heat1); } .grid960 i[data-c="2"] { background: var(--heat2); }
+.grid960 i[data-c="3"] { background: var(--heat3); } .grid960 i[data-c="4"] { background: var(--heat4); }
+.grid960 i.sel { outline: 2px solid var(--fg); }
+.board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); width: 240px; max-width: 100%; border: 1px solid var(--line); overflow: hidden; }
+.detail { padding: 16px; }
+.detail .row { gap: 16px; align-items: flex-start; }
+.detail .row > .bd { flex: 0 0 240px; max-width: 100%; }
+.detail .row > .tx { flex: 1 1 240px; }
+.detail h2 { margin: 0 0 8px; }
+.detail p { margin: 0 0 8px; }
+.detail ul { margin: 0; padding-left: 18px; }
+.board b { aspect-ratio: 1; display: grid; place-items: center; font-size: 22px; font-weight: 400; }
+.board .l { background: #ecd9b5; color: #222; } .board .d { background: #a9774f; color: #111; }
+.note { color: var(--muted); font-size: 0.85rem; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); }
+.row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+.row > * { min-width: 0; }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Chess960 League Stats</h1>
+    <p class="sub">Load one spreadsheet per season. Every Lichess game link in the sheets is looked up, then counted by season, group, player and starting position.</p>
+  </header>
+
+  <section class="drop" id="drop">
+    <div class="bar" style="justify-content:center">
+      <input type="file" id="files" accept=".xlsx,.xls,.csv,.ods" multiple hidden>
+      <button class="primary" id="pick" type="button">Choose spreadsheets</button>
+      <button id="sample" type="button">Try sample data</button>
+      <button id="clear" type="button">Clear saved data</button>
+    </div>
+    <p>Drop .xlsx or .csv files here. Each file is a season, named after the file. Each tab is a group. A CSV counts as one group.</p>
+    <p class="note">Games are fetched from the Lichess API in this browser. Fetched games are cached here so reloads are instant.</p>
+  </section>
+  <div id="status" class="status" role="status"></div>
+
+  <div id="app" hidden>
+    <div class="bar" style="justify-content:space-between; margin-bottom:12px">
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <span class="note">Positions are numbered 0 to 959</span>
+    </div>
+    <div id="view"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="core.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = window.C960;
+  var $ = function (id) { return document.getElementById(id); };
+  var CACHE_KEY = 'c960-games-v1';
+  var state = { files: [], slim: {}, games: [], tab: 'overview', player: null, pos: null, sort: {}, q: '' };
+
+  /* ---------- helpers ---------- */
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function pct(x) { return (x * 100).toFixed(1) + '%'; }
+  function pn(n) { return n === null ? '-' : n; }
+  function status(msg, err) { var s = $('status'); s.textContent = msg || ''; s.className = 'status' + (err ? ' err' : ''); }
+  function loadCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; } }
+  function saveCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) { /* storage unavailable */ } }
+
+  function splitBar(w, d, b) {
+    var t = w + d + b || 1;
+    return '<div class="split" title="White ' + w + ', draw ' + d + ', Black ' + b + '">' +
+      '<i style="width:' + w / t * 100 + '%;background:var(--white-c)"></i>' +
+      '<i style="width:' + d / t * 100 + '%;background:var(--draw-c)"></i>' +
+      '<i style="width:' + b / t * 100 + '%;background:var(--black-c)"></i></div>';
+  }
+  var LEGEND = '<div class="legend"><span><em style="background:var(--white-c)"></em>White wins</span><span><em style="background:var(--draw-c)"></em>Draws</span><span><em style="background:var(--black-c)"></em>Black wins</span></div>';
+
+  function table(id, cols, rows, opts) {
+    opts = opts || {};
+    var s = state.sort[id] || { k: opts.sortKey || cols[0].k, dir: opts.sortDir || 1 };
+    var col = cols.filter(function (c) { return c.k === s.k; })[0] || cols[0];
+    var sorted = rows.slice().sort(function (a, b) {
+      var x = col.v(a), y = col.v(b);
+      if (x === y) return 0;
+      if (x === null || x === undefined) return 1;
+      if (y === null || y === undefined) return -1;
+      return (x < y ? -1 : 1) * s.dir;
+    });
+    var h = '<div class="tw"><table data-t="' + id + '"><thead><tr>' + cols.map(function (c) {
+      return '<th data-k="' + c.k + '"' + (c.k === s.k ? ' aria-sort="' + (s.dir > 0 ? 'ascending' : 'descending') + '"' : '') + '>' + esc(c.h) + '</th>';
+    }).join('') + '</tr></thead><tbody>' + sorted.map(function (r, i) {
+      return '<tr' + (opts.click ? ' class="click" data-i="' + i + '"' : '') + '>' + cols.map(function (c) { return '<td>' + c.f(r) + '</td>'; }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>';
+    tableData[id] = sorted;
+    return h;
+  }
+  var tableData = {};
+
+  /* ---------- data pipeline ---------- */
+  function rebuild() {
+    state.games = [];
+    state.files.forEach(function (f) {
+      f.sheets.forEach(function (sh) {
+        sh.ids.forEach(function (id) {
+          var s = state.slim[id];
+          if (s) state.games.push(C.buildGame(s, { season: f.season, group: sh.group }));
+        });
+      });
+    });
+  }
+
+  async function readFile(file) {
+    var buf = await file.arrayBuffer();
+    var wb = XLSX.read(buf, { type: 'array', cellFormula: true, cellHTML: false });
+    var sheets = C.extractFromWorkbook(wb);
+    var season = C.seasonFromFilename(file.name);
+    if (/\.csv$/i.test(file.name) && sheets.length === 1) sheets[0].group = 'All games';
+    return { name: file.name, season: season, sheets: sheets };
+  }
+
+  async function handleFiles(list) {
+    list = Array.prototype.slice.call(list);
+    if (!list.length) return;
+    try {
+      status('Reading spreadsheets...');
+      var files = [];
+      for (var i = 0; i < list.length; i++) files.push(await readFile(list[i]));
+      var empty = files.filter(function (f) { return !f.sheets.length; });
+      files = files.filter(function (f) { return f.sheets.length; });
+      if (!files.length) { status('No Lichess links found in those files.', true); return; }
+      var all = [], seen = {};
+      files.forEach(function (f) { f.sheets.forEach(function (s) { s.ids.forEach(function (id) { if (!seen[id]) { seen[id] = 1; all.push(id); } }); }); });
+      var cache = loadCache();
+      var need = all.filter(function (id) { return !cache[id]; });
+      var missing = [];
+      if (need.length) {
+        status('Fetching ' + need.length + ' games from Lichess...');
+        var res = await C.fetchGames(need, {
+          onProgress: function (d, t) { status('Fetched ' + d + ' of ' + t + ' games...'); },
+          onWait: function (s) { status('Lichess asked us to slow down. Waiting ' + s + ' seconds...'); }
+        });
+        res.games.forEach(function (g) { cache[g.id] = C.slimGame(g); });
+        missing = res.missing;
+        saveCache(cache);
+      }
+      state.slim = cache;
+      state.files = files;
+      rebuild();
+      var notes = [];
+      var nonStd = state.games.filter(function (g) { return g.pos === null; }).length;
+      if (missing.length) notes.push(missing.length + ' links could not be found on Lichess');
+      if (nonStd) notes.push(nonStd + ' games did not start from a Chess960 position');
+      if (empty.length) notes.push(empty.length + ' files had no Lichess links');
+      status('Loaded ' + state.games.length + ' games from ' + files.length + ' seasons.' + (notes.length ? ' ' + notes.join('; ') + '.' : ''), !!notes.length);
+      show();
+    } catch (e) {
+      status('Something went wrong: ' + e.message + '. If this page is not served from GitHub Pages or a local server, the browser may be blocking requests to Lichess.', true);
+    }
+  }
+
+  function loadSample() {
+    var s = C.generateSample(960);
+    state.slim = {};
+    s.games.forEach(function (g) { state.slim[g.id] = C.slimGame(g); });
+    state.files = s.files;
+    rebuild();
+    status('Showing generated sample games. Nothing here is real league data.');
+    show();
+  }
+
+  /* ---------- views ---------- */
+  var TABS = [['overview', 'Overview'], ['seasons', 'Seasons'], ['groups', 'Groups'], ['players', 'Players'], ['positions', 'Positions']];
+
+  function show() {
+    $('app').hidden = false;
+    $('tabs').innerHTML = TABS.map(function (t) {
+      return '<button role="tab" type="button" data-tab="' + t[0] + '" aria-selected="' + (state.tab === t[0]) + '">' + t[1] + '</button>';
+    }).join('');
+    var v = $('view');
+    if (state.tab === 'overview') v.innerHTML = overview();
+    else if (state.tab === 'seasons') v.innerHTML = seasons();
+    else if (state.tab === 'groups') v.innerHTML = groups();
+    else if (state.tab === 'players') v.innerHTML = players();
+    else v.innerHTML = positions();
+  }
+
+  function kpi(v, l) { return '<div class="kpi"><b>' + v + '</b><span>' + l + '</span></div>'; }
+
+  function summaryBlock(games) {
+    var a = C.aggregate(games);
+    return '<div class="kpis">' + kpi(a.games, 'Games played') + kpi(a.players.size, 'Players') +
+      kpi(a.uniquePositions, 'Different positions') + kpi(a.repeatedPositions, 'Positions played more than once') +
+      kpi(a.avgMoves.toFixed(1), 'Average moves') + kpi(pct(a.whiteScore), 'White score') + '</div>' +
+      '<div class="card"><h2>Results</h2>' + splitBar(a.whiteWins, a.draws, a.blackWins) + LEGEND +
+      '<p class="note" style="margin:10px 0 0">' + Object.keys(a.terminations).sort().map(function (k) { return esc(k) + ' ' + a.terminations[k]; }).join(' · ') + '</p></div>';
+  }
+
+  function overview() {
+    var done = C.completed(state.games);
+    var seasons = C.groupBy(done, function (g) { return g.season; });
+    var ps = C.positionStats(state.games);
+    return '<div class="panel">' + summaryBlock(state.games) +
+      '<div class="card"><h2>Position coverage</h2><p style="margin:0 0 8px"><b class="num">' + ps.played + '</b> of 960 positions have been played, <b class="num">' + ps.unplayed + '</b> remain.' +
+      (ps.max ? ' Most played: position ' + pn(ps.max.pos) + ' (<span class="mono">' + ps.max.backRank + '</span>), ' + ps.max.count + ' times.' : '') + '</p>' +
+      '<div class="split" title="Played"><i style="width:' + ps.played / 9.6 + '%;background:var(--accent)"></i></div></div>' +
+      '<div class="card"><h2>Seasons</h2><p class="note" style="margin:0">' + seasons.size + ' seasons loaded: ' + Array.from(seasons.keys()).map(esc).join(', ') + '</p></div></div>';
+  }
+
+  function splitTable(id, keyFn, label) {
+    var m = C.groupBy(state.games, keyFn), rows = [];
+    m.forEach(function (gs, k) {
+      var a = C.aggregate(gs);
+      rows.push({ name: k, a: a, group: gs[0].group, season: gs[0].season });
+    });
+    var cols = [
+      { k: 'name', h: label, v: function (r) { return r.name; }, f: function (r) { return esc(r.name); } },
+      { k: 'games', h: 'Games', v: function (r) { return r.a.games; }, f: function (r) { return r.a.games; } },
+      { k: 'players', h: 'Players', v: function (r) { return r.a.players.size; }, f: function (r) { return r.a.players.size; } },
+      { k: 'w', h: 'White', v: function (r) { return r.a.whiteWins; }, f: function (r) { return r.a.whiteWins; } },
+      { k: 'd', h: 'Draw', v: function (r) { return r.a.draws; }, f: function (r) { return r.a.draws; } },
+      { k: 'b', h: 'Black', v: function (r) { return r.a.blackWins; }, f: function (r) { return r.a.blackWins; } },
+      { k: 'ws', h: 'White score', v: function (r) { return r.a.whiteScore; }, f: function (r) { return pct(r.a.whiteScore); } },
+      { k: 'mv', h: 'Avg moves', v: function (r) { return r.a.avgMoves; }, f: function (r) { return r.a.avgMoves.toFixed(1); } },
+      { k: 'up', h: 'Positions', v: function (r) { return r.a.uniquePositions; }, f: function (r) { return r.a.uniquePositions; } },
+      { k: 'rp', h: 'Repeated', v: function (r) { return r.a.repeatedPositions; }, f: function (r) { return r.a.repeatedPositions; } },
+      { k: 'bar', h: 'Split', v: function (r) { return r.a.whiteScore; }, f: function (r) { return '<div style="width:110px">' + splitBar(r.a.whiteWins, r.a.draws, r.a.blackWins) + '</div>'; } }
+    ];
+    return table(id, cols, rows, { sortKey: 'name' }) + LEGEND;
+  }
+
+  function seasons() {
+    return '<div class="panel"><h2 style="margin:0">Each season</h2>' + splitTable('seasons', function (g) { return g.season; }, 'Season') + '</div>';
+  }
+
+  function groups() {
+    return '<div class="panel"><h2 style="margin:0">Each group</h2>' +
+      splitTable('groups', function (g) { return g.season + ' / ' + g.group; }, 'Season / group') + '</div>';
+  }
+
+  function players() {
+    var ps = C.playerStats(state.games);
+    var cols = [
+      { k: 'name', h: 'Player', v: function (r) { return r.name.toLowerCase(); }, f: function (r) { return esc(r.name); } },
+      { k: 'games', h: 'Games', v: function (r) { return r.games; }, f: function (r) { return r.games; } },
+      { k: 'w', h: 'W', v: function (r) { return r.w; }, f: function (r) { return r.w; } },
+      { k: 'd', h: 'D', v: function (r) { return r.d; }, f: function (r) { return r.d; } },
+      { k: 'l', h: 'L', v: function (r) { return r.l; }, f: function (r) { return r.l; } },
+      { k: 'score', h: 'Score', v: function (r) { return r.score; }, f: function (r) { return r.score; } },
+      { k: 'pct', h: 'Score %', v: function (r) { return r.pct; }, f: function (r) { return pct(r.pct); } },
+      { k: 'wp', h: 'As White', v: function (r) { return r.whitePct; }, f: function (r) { return r.whitePct === null ? '-' : pct(r.whitePct); } },
+      { k: 'bp', h: 'As Black', v: function (r) { return r.blackPct; }, f: function (r) { return r.blackPct === null ? '-' : pct(r.blackPct); } },
+      { k: 'pos', h: 'Positions', v: function (r) { return r.positionCount; }, f: function (r) { return r.positionCount; } },
+      { k: 'mv', h: 'Avg moves', v: function (r) { return r.avgMoves; }, f: function (r) { return r.avgMoves.toFixed(1); } }
+    ];
+    var out = '<div class="panel"><h2 style="margin:0">Every player</h2><p class="note" style="margin:0">Select a player to see their record by season and against each opponent.</p>' +
+      table('players', cols, ps, { sortKey: 'pct', sortDir: -1, click: true }) + '<div id="pdetail"></div></div>';
+    state.playerRows = ps;
+    return out;
+  }
+
+  function playerDetail(p) {
+    var mine = state.games.filter(function (g) { return g.whiteKey === p.key || g.blackKey === p.key; });
+    var bySeason = C.groupBy(mine, function (g) { return g.season; }), byGroup = C.groupBy(mine, function (g) { return g.season + ' / ' + g.group; });
+    function recRows(m) {
+      var rows = [];
+      m.forEach(function (gs, k) { var r = C.recordFor(gs, p.key); r.name = k; rows.push(r); });
+      return rows;
+    }
+    function rc(id, label, rows) {
+      return table(id, [
+        { k: 'name', h: label, v: function (r) { return r.name; }, f: function (r) { return esc(r.name); } },
+        { k: 'g', h: 'Games', v: function (r) { return r.games; }, f: function (r) { return r.games; } },
+        { k: 'w', h: 'W', v: function (r) { return r.w; }, f: function (r) { return r.w; } },
+        { k: 'd', h: 'D', v: function (r) { return r.d; }, f: function (r) { return r.d; } },
+        { k: 'l', h: 'L', v: function (r) { return r.l; }, f: function (r) { return r.l; } },
+        { k: 'p', h: 'Score %', v: function (r) { return r.pct; }, f: function (r) { return pct(r.pct); } }
+      ], rows, { sortKey: 'name' });
+    }
+    var opp = table('opp', [
+      { k: 'name', h: 'Opponent', v: function (r) { return r.name.toLowerCase(); }, f: function (r) { return esc(r.name); } },
+      { k: 'g', h: 'Games', v: function (r) { return r.games; }, f: function (r) { return r.games; } },
+      { k: 'w', h: 'W', v: function (r) { return r.w; }, f: function (r) { return r.w; } },
+      { k: 'd', h: 'D', v: function (r) { return r.d; }, f: function (r) { return r.d; } },
+      { k: 'l', h: 'L', v: function (r) { return r.l; }, f: function (r) { return r.l; } }
+    ], p.opponents, { sortKey: 'g', sortDir: -1 });
+    return '<div class="card"><h2>' + esc(p.name) + '</h2><div class="two"><div><h2>By season</h2>' + rc('pseason', 'Season', recRows(bySeason)) +
+      '</div><div><h2>By group</h2>' + rc('pgroup', 'Season / group', recRows(byGroup)) + '</div></div><h2 style="margin-top:16px">Opponents</h2>' + opp + '</div>';
+  }
+
+  var GLYPH = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
+  function boardHtml(rank) {
+    var h = '<div class="board" aria-label="Starting position ' + rank + '">';
+    var r8 = rank.toLowerCase();
+    var GB = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+    for (var row = 0; row < 8; row++) for (var c = 0; c < 8; c++) {
+      var piece = '';
+      if (row === 0) piece = GB[r8[c]]; else if (row === 1) piece = GB.p; else if (row === 6) piece = '♙'; else if (row === 7) piece = GLYPH[rank[c]];
+      h += '<b class="' + ((row + c) % 2 ? 'd' : 'l') + '">' + piece + '</b>';
+    }
+    return h + '</div>';
+  }
+
+  function positions() {
+    var ps = C.positionStats(state.games), cells = '';
+    for (var n = 0; n < 960; n++) {
+      var s = ps.byPos.get(n), c = s ? Math.min(4, s.count) : 0;
+      cells += '<i data-pos="' + n + '" data-c="' + c + '" class="' + (state.pos === n ? 'sel' : '') + '" title="Position ' + n + ': ' + (s ? s.count + ' games' : 'not played') + '"></i>';
+    }
+    var rows = Array.from(ps.byPos.values());
+    var q = state.q.trim().toUpperCase(), qn = parseInt(state.q, 10);
+    if (q) rows = rows.filter(function (r) { return r.backRank.indexOf(q) >= 0 || r.pos === qn; });
+    var cols = [
+      { k: 'pos', h: 'Position', v: function (r) { return r.pos; }, f: function (r) { return pn(r.pos); } },
+      { k: 'rank', h: 'Back rank', v: function (r) { return r.backRank; }, f: function (r) { return '<span class="mono">' + r.backRank + '</span>'; } },
+      { k: 'count', h: 'Times played', v: function (r) { return r.count; }, f: function (r) { return r.count; } },
+      { k: 'w', h: 'White', v: function (r) { return r.w; }, f: function (r) { return r.w; } },
+      { k: 'd', h: 'Draw', v: function (r) { return r.d; }, f: function (r) { return r.d; } },
+      { k: 'b', h: 'Black', v: function (r) { return r.b; }, f: function (r) { return r.b; } },
+      { k: 'seasons', h: 'Seasons', v: function (r) { return r.seasons.size; }, f: function (r) { return r.seasons.size; } }
+    ];
+    var detail = '';
+    if (state.pos !== null) {
+      var d = ps.byPos.get(state.pos), rank = C.backRankFromNumber(state.pos);
+      detail = '<div class="card detail"><div class="row"><div class="bd">' + boardHtml(rank) + '</div><div class="tx"><h2>Position ' + state.pos + ' <span class="mono tag">' + rank + '</span></h2>' +
+        (d ? '<p class="note">Played ' + d.count + ' time' + (d.count > 1 ? 's' : '') + '.</p><ul style="margin:0; padding-left:18px">' + d.games.map(function (g) {
+          return '<li><a href="https://lichess.org/' + g.id + '" target="_blank" rel="noopener">' + esc(g.white) + ' vs ' + esc(g.black) + '</a> ' + g.result + ' <span class="note">' + esc(g.season) + ' / ' + esc(g.group) + '</span></li>';
+        }).join('') + '</ul>' : '<p class="note">Not played yet.</p>') + '</div></div></div>';
+    }
+    return '<div class="panel"><div class="kpis">' + kpi(ps.played, 'Played') + kpi(ps.unplayed, 'Not yet played') + kpi(ps.repeated, 'Played more than once') + kpi(ps.max ? ps.max.count : 0, 'Most plays of one position') + '</div>' +
+      '<div class="card"><h2>All 960 positions</h2><div class="grid960" id="grid">' + cells + '</div>' +
+      '<div class="legend"><span><em style="background:var(--heat0)"></em>Not played</span><span><em style="background:var(--heat1)"></em>Once</span><span><em style="background:var(--heat2)"></em>Twice</span><span><em style="background:var(--heat3)"></em>Three times</span><span><em style="background:var(--heat4)"></em>Four or more</span></div></div>' +
+      detail +
+      '<div><input type="search" id="posq" value="' + esc(state.q) + '" aria-label="Search by number or back rank" aria-describedby="posqhelp" style="width:100%; max-width:320px"><div class="note" id="posqhelp" style="margin-top:4px">Search by number or back rank</div></div>' +
+      table('positions', cols, rows, { sortKey: 'count', sortDir: -1, click: true }) + '</div>';
+  }
+
+  /* ---------- events ---------- */
+  $('pick').addEventListener('click', function () { $('files').click(); });
+  $('files').addEventListener('change', function (e) { handleFiles(e.target.files); e.target.value = ''; });
+  $('sample').addEventListener('click', loadSample);
+  $('clear').addEventListener('click', function () { try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* ignore */ } status('Saved game data cleared.'); });
+  var drop = $('drop');
+  ['dragenter', 'dragover'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function (e) { handleFiles(e.dataTransfer.files); });
+
+  $('app').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-tab]');
+    if (t) { state.tab = t.getAttribute('data-tab'); show(); return; }
+    var th = e.target.closest('th[data-k]');
+    if (th) {
+      var id = th.closest('table').getAttribute('data-t'), k = th.getAttribute('data-k'), cur = state.sort[id];
+      state.sort[id] = { k: k, dir: cur && cur.k === k ? -cur.dir : (k === 'name' || k === 'rank' ? 1 : -1) };
+      show();
+      if (state.tab === 'players' && state.player) afterPlayers();
+      return;
+    }
+    var cell = e.target.closest('#grid i');
+    if (cell) { state.pos = parseInt(cell.getAttribute('data-pos'), 10); show(); return; }
+    var tr = e.target.closest('tr.click');
+    if (tr) {
+      var tid = tr.closest('table').getAttribute('data-t'), row = tableData[tid][parseInt(tr.getAttribute('data-i'), 10)];
+      if (tid === 'players') { state.player = row.key; afterPlayers(); }
+      else if (tid === 'positions') { state.pos = row.pos; show(); }
+    }
+  });
+  function afterPlayers() {
+    var p = (state.playerRows || []).filter(function (r) { return r.key === state.player; })[0];
+    if (p && $('pdetail')) { $('pdetail').innerHTML = playerDetail(p); $('pdetail').scrollIntoView({ block: 'nearest' }); }
+  }
+  $('app').addEventListener('input', function (e) {
+    if (e.target.id === 'posq') {
+      state.q = e.target.value; var pos = e.target.selectionStart; show();
+      var el = $('posq'); el.focus(); el.setSelectionRange(pos, pos);
+    }
+  });
+
+  // Games already cached from an earlier visit stay in storage; the cache is used the next time files load.
+  if (location.protocol === 'file:') status('Tip: open this page through a local server or GitHub Pages so the browser can reach Lichess. Sample data works either way.');
+})();
+</script>
+</body>
+</html>
