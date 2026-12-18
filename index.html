@@ -189,13 +189,23 @@ a { color: var(--accent); }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="core.js"></script>
+<script src="core.js?v=20261217"></script>
 <script>
 (function () {
   'use strict';
   var C = window.C960;
   var $ = function (id) { return document.getElementById(id); };
   var CACHE_KEY = 'c960-games-v1';
+  // index.html and core.js ship together. If an old core.js is still being served (not uploaded, or cached), say so plainly.
+  var NEEDED = ['compareSeasons', 'compareGroups', 'castleStats', 'castlesFromMoves', 'buildDataset', 'parseDataset', 'mergeFiles'];
+  var STALE = !window.C960 || NEEDED.some(function (n) { return typeof window.C960[n] !== 'function'; });
+  if (STALE) {
+    var st = $('status');
+    st.textContent = 'The page and its core.js file are from different versions, so it cannot run. Upload core.js from the latest zip next to index.html (replace the old one), then reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac).';
+    st.className = 'status err';
+    $('owner').open = true;
+    return;
+  }
   var state = { files: [], slim: {}, games: [], order: null, open: {}, popen: {}, copen: {}, plist: null, tab: 'overview', player: null, posPlayer: null, pos: null, sort: {}, q: '' };
 
   /* ---------- helpers ---------- */
