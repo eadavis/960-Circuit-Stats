@@ -121,7 +121,8 @@ test('stats over a small set of games', () => {
 
   const pos = C.positionStats(games);
   assert.strictEqual(pos.played, 2);
-  assert.strictEqual(pos.unplayed, 958);
+  assert.strictEqual(pos.unplayed, 957);
+  assert.strictEqual(pos.played + pos.unplayed, C.TOTAL_POSITIONS);
   assert.strictEqual(pos.repeated, 1);
   assert.strictEqual(pos.max.pos, 5);
   assert.strictEqual(pos.byPos.get(5).seasons.size, 1);
@@ -183,4 +184,102 @@ test('dataset round trip and season merge', () => {
   const merged = C.mergeFiles(ds.files, incoming);
   assert.strictEqual(merged.length, 3);
   assert.strictEqual(merged.filter(f => f.season === 'Season 2 (sample)')[0].sheets[0].group, 'New');
+});
+
+test('position 518 is excluded from the position stats', () => {
+  const mk = (id, pos) => C.buildGame(C.slimGame(raw(id, 'white', 'mate', C.startFen(pos), 'e4 e5')), { season: 'S1', group: 'A' });
+  const games = [mk('p1', 518), mk('p2', 518), mk('p3', 5)];
+  assert.strictEqual(C.TOTAL_POSITIONS, 959);
+  assert.strictEqual(games[0].pos, 518); // still recognised, just not tracked
+  const ps = C.positionStats(games);
+  assert.strictEqual(ps.played, 1);
+  assert.strictEqual(ps.unplayed, 958);
+  assert.ok(!ps.byPos.has(518));
+  const a = C.aggregate(games);
+  assert.strictEqual(a.games, 3);
+  assert.strictEqual(a.uniquePositions, 1);
+  assert.strictEqual(a.repeatedPositions, 0);
+  assert.strictEqual(C.playerStats(games)[0].positionCount, 1);
+  const sample = C.generateSample(960);
+  assert.ok(sample.games.every(g => C.positionFromFen(g.initialFen).number !== 518));
+});
+
+test('seasons ascend numerically and groups run M, CM, then alphabetical', () => {
+  const seasons = ['Season 10', 'Season 2', 'Season 1 results', 'Season 11', 'Season 3'];
+  assert.deepStrictEqual(seasons.slice().sort(C.compareSeasons), ['Season 1 results', 'Season 2', 'Season 3', 'Season 10', 'Season 11']);
+  const groups = ['B', 'CM', 'Group 10', 'A', 'M', 'Group 2', 'cm'];
+  assert.deepStrictEqual(groups.slice().sort(C.compareGroups), ['M', 'CM', 'cm', 'A', 'B', 'Group 2', 'Group 10']);
+  assert.deepStrictEqual(['A', 'CM', 'Group M'].sort(C.compareGroups), ['Group M', 'CM', 'A']);
+});
+
+test('white win rate is white wins over games, with draws not counted as half', () => {
+  const mk = (id, winner, status) => C.buildGame(C.slimGame(raw(id, winner, status, C.startFen(5), 'e4 e5')), { season: 'S1', group: 'A' });
+  const a = C.aggregate([mk('1', 'white', 'mate'), mk('2', null, 'draw'), mk('3', 'black', 'mate'), mk('4', 'white', 'resign')]);
+  assert.strictEqual(a.whiteWinRate, 0.5);
+  assert.strictEqual(C.aggregate([]).whiteWinRate, 0);
+});
+
+test('player white and black win rates leave draws out', () => {
+  const mk = (id, winner, status, wName, bName) => C.buildGame(C.slimGame({
+    id, variant: 'chess960', speed: 'rapid', status, winner, initialFen: C.startFen(5), moves: 'e4 e5',
+    players: { white: { user: { name: wName, id: wName } }, black: { user: { name: bName, id: bName } } }
+  }), { season: 'S1', group: 'A' });
+  const games = [
+    mk('1', 'white', 'mate', 'ann', 'bo'),   // ann wins as white
+    mk('2', null, 'draw', 'ann', 'bo'),      // ann draws as white
+    mk('3', 'black', 'mate', 'bo', 'ann'),   // ann wins as black
+    mk('4', 'white', 'mate', 'bo', 'ann'),   // ann loses as black
+    mk('5', null, 'draw', 'bo', 'ann'),      // ann draws as black
+  ];
+  const ann = C.playerStats(games).find(p => p.key === 'ann');
+  assert.strictEqual(ann.whiteWinRate, 0.5);        // 1 win in 2 games as white
+  assert.strictEqual(ann.blackWinRate, 1 / 3);      // 1 win in 3 games as black
+  assert.strictEqual(ann.score, 3);                 // Score still counts draws as half: 2 wins + 2 draws
+  const solo = C.playerStats([mk('6', 'white', 'mate', 'cy', 'di')]).find(p => p.key === 'di');
+  assert.strictEqual(solo.whiteWinRate, null);      // never played white
+  assert.strictEqual(solo.blackWinRate, 0);
+});
+
+test('castling is read from the move list, including 0-0 spellings and check marks', () => {
+  assert.deepStrictEqual(C.castlesFromMoves('e4 e5 O-O O-O-O+'), { w: [3, 'O-O'], b: [4, 'O-O-O'] });
+  assert.deepStrictEqual(C.castlesFromMoves('0-0 d5'), { w: [1, 'O-O'], b: null });
+  assert.deepStrictEqual(C.castlesFromMoves('d4 0-0-0 c4 O-O#'), { w: null, b: [2, 'O-O-O'] });
+  assert.deepStrictEqual(C.castlesFromMoves('e4 e5 O-O O-O O-O-O'), { w: [3, 'O-O'], b: [4, 'O-O'] }); // only the first castle counts
+  assert.strictEqual(C.castlesFromMoves(''), null);
+  assert.strictEqual(C.castlesFromMoves(undefined), null);
+});
+
+test('longest castle: rooks in the corners, king beside one, castling toward the other rook', () => {
+  assert.strictEqual(C.longCastleDir('RKBBNQNR'), 'O-O');
+  assert.strictEqual(C.longCastleDir('RNBBNQKR'), 'O-O-O');
+  assert.strictEqual(C.longCastleDir('RNKBBQNR'), null);   // king not beside a rook
+  assert.strictEqual(C.longCastleDir('KRBBNQNR'), null);   // rook not in the corner
+  let n = 0;
+  for (let i = 0; i < 960; i++) if (C.longCastleDir(C.backRankFromNumber(i))) n++;
+  assert.strictEqual(n, 36);
+});
+
+test('castle stats count move-1 castles and longest castles by side and direction', () => {
+  const mkg = (id, rank, moves) => {
+    const raw = { id, variant: 'chess960', initialFen: rank.toLowerCase() + '/pppppppp/8/8/8/8/PPPPPPPP/' + rank + ' w KQkq - 0 1',
+      moves, status: 'mate', winner: 'white', players: { white: { user: { name: 'a', id: 'a' } }, black: { user: { name: 'b', id: 'b' } } } };
+    return C.buildGame(C.slimGame(raw), { season: 'S1', group: 'M' });
+  };
+  const games = [
+    mkg('g1', 'RKBBNQNR', 'e4 e5 O-O-O O-O'),        // king on b, long = O-O. White castled the short way, Black the long way
+    mkg('g2', 'RKBBNQNR', 'e4 e5 Nf3 Nc6 O-O Nf6'),  // White long castle
+    mkg('g3', 'RNBBNQKR', 'e4 e5 Nf3 O-O-O'),        // king on g, long = O-O-O. Black long castle
+    mkg('g4', 'RNBQKBNR', '0-0 0-0-0'),              // not a longest-castle position; both castle on move 1
+    mkg('g5', 'RKBBNQNR', null)                       // no move list: left out of the counts
+  ];
+  const s = C.castleStats(games);
+  assert.strictEqual(s.known, 4);
+  assert.strictEqual(s.unknown, 1);
+  assert.strictEqual(s.eligible, 3);
+  const ids = l => l.map(g => g.id);
+  assert.deepStrictEqual([ids(s.move1.wO), ids(s.move1.wOO), ids(s.move1.bO), ids(s.move1.bOO), ids(s.move1.either)], [['g4'], [], [], ['g4'], ['g4']]);
+  assert.deepStrictEqual(ids(s.move1.both), ['g4']);
+  assert.deepStrictEqual([ids(s.long.wO), ids(s.long.wOO), ids(s.long.bO), ids(s.long.bOO)], [['g2'], [], ['g1'], ['g3']]);
+  assert.deepStrictEqual(ids(s.long.either).sort(), ['g1', 'g2', 'g3']);
+  assert.strictEqual(s.long.both.length, 0);
 });

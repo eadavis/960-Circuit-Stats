@@ -9,6 +9,39 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // The league never plays 518 (the normal chess starting position), so it is not counted as a position.
+  var EXCLUDED_POSITIONS = [518];
+  var TOTAL_POSITIONS = 960 - EXCLUDED_POSITIONS.length;
+  /* ---------- Ordering of seasons and groups ---------- */
+
+  var NATURAL = { numeric: true, sensitivity: 'base' };
+
+  // Seasons ascend by the first number in their name (Season 2 before Season 10), then by name.
+  function seasonNumber(name) {
+    var m = /\d+(?:\.\d+)?/.exec(String(name));
+    return m ? parseFloat(m[0]) : null;
+  }
+  function compareSeasons(a, b) {
+    var x = seasonNumber(a), y = seasonNumber(b);
+    if (x !== null && y !== null && x !== y) return x - y;
+    if (x !== null && y === null) return -1;
+    if (x === null && y !== null) return 1;
+    return String(a).localeCompare(String(b), undefined, NATURAL);
+  }
+
+  // Groups: M first, then CM, then everything else alphabetically ("Group M" counts as M).
+  function groupRank(name) {
+    var n = String(name).trim().toLowerCase().replace(/^group\s+/, '');
+    return n === 'm' ? 0 : n === 'cm' ? 1 : 2;
+  }
+  function compareGroups(a, b) {
+    var x = groupRank(a), y = groupRank(b);
+    if (x !== y) return x - y;
+    return String(a).localeCompare(String(b), undefined, NATURAL);
+  }
+
+  function isTracked(pos) { return pos !== null && EXCLUDED_POSITIONS.indexOf(pos) < 0; }
+
   /* ---------- Chess960 position numbers (Scharnagl) ---------- */
 
   // Knight placements among the 5 squares left after bishops and queen.
@@ -177,6 +210,31 @@
     return { name: 'Anonymous', key: 'anonymous' };
   }
 
+  // First castling move for each side, read from Lichess's move list. Result is
+  // {w: [ply, 'O-O'|'O-O-O'] | null, b: ...}, or null when the move list is not available.
+  // Ply 1 is White's first move, ply 2 is Black's first move. 0-0 and 0-0-0 spellings are accepted too.
+  function castlesFromMoves(moves) {
+    if (typeof moves !== 'string' || !moves.trim()) return null;
+    var out = { w: null, b: null };
+    moves.trim().split(/\s+/).forEach(function (tok, i) {
+      var t = tok.replace(/[+#!?]+$/, '').replace(/0/g, 'O');
+      if (t !== 'O-O' && t !== 'O-O-O') return;
+      var side = i % 2 === 0 ? 'w' : 'b';
+      if (!out[side]) out[side] = [i + 1, t];
+    });
+    return out;
+  }
+
+  // The "longest castle" for a starting position: rooks on the a and h files and the king next to one
+  // of them (b or g), castling toward the other rook. Returns 'O-O' (king on b), 'O-O-O' (king on g) or null.
+  function longCastleDir(backRank) {
+    if (typeof backRank !== 'string' || backRank.length !== 8) return null;
+    if (backRank[0] !== 'R' || backRank[7] !== 'R') return null;
+    if (backRank[1] === 'K') return 'O-O';
+    if (backRank[6] === 'K') return 'O-O-O';
+    return null;
+  }
+
   // Trim a raw Lichess game down to what we use and keep in the cache.
   function slimGame(raw) {
     var plies = 0;
@@ -193,6 +251,7 @@
       black: playerOf(raw.players && raw.players.black),
       initialFen: raw.initialFen || null,
       plies: plies,
+      castle: castlesFromMoves(raw.moves),
       sample: !!raw.sample
     };
   }
@@ -214,6 +273,10 @@
       result: resultOf(s), status: s.status,
       plies: s.plies, moves: Math.ceil(s.plies / 2),
       pos: p ? p.number : null, backRank: p ? p.backRank : null,
+      castleKnown: !!s.castle,
+      cw: s.castle && s.castle.w ? { ply: s.castle.w[0], dir: s.castle.w[1] } : null,
+      cb: s.castle && s.castle.b ? { ply: s.castle.b[0], dir: s.castle.b[1] } : null,
+      longDir: p ? longCastleDir(p.backRank) : null,
       variant: s.variant, speed: s.speed, createdAt: s.createdAt, sample: s.sample
     };
   }
@@ -247,15 +310,40 @@
       a.terminations[g.status] = (a.terminations[g.status] || 0) + 1;
       a.players.add(g.whiteKey); a.players.add(g.blackKey);
       a.totalMoves += g.moves;
-      if (g.pos === null) a.unknownPos++;
+      if (!isTracked(g.pos)) a.unknownPos++;
       else a.positions.set(g.pos, (a.positions.get(g.pos) || 0) + 1);
     });
     a.avgMoves = a.games ? a.totalMoves / a.games : 0;
-    a.whiteScore = a.games ? (a.whiteWins + 0.5 * a.draws) / a.games : 0;
+    a.whiteWinRate = a.games ? a.whiteWins / a.games : 0;
     a.uniquePositions = a.positions.size;
     a.repeatedPositions = 0;
     a.positions.forEach(function (c) { if (c > 1) a.repeatedPositions++; });
     return a;
+  }
+
+  // Castling statistics over finished games that have a move list.
+  // Every list holds games, so the page can link to them; `notes` says which castling took place.
+  function castleStats(all) {
+    var done = completed(all), known = done.filter(function (g) { return g.castleKnown; });
+    var r = {
+      known: known.length, unknown: done.length - known.length,
+      eligible: known.filter(function (g) { return g.longDir; }).length,
+      move1: { wO: [], wOO: [], bO: [], bOO: [], either: [], both: [] },
+      long: { wO: [], wOO: [], bO: [], bOO: [], either: [], both: [] }
+    };
+    known.forEach(function (g) {
+      var w1 = g.cw && g.cw.ply === 1 ? g.cw.dir : null, b1 = g.cb && g.cb.ply === 2 ? g.cb.dir : null;
+      if (w1) r.move1[w1 === 'O-O' ? 'wO' : 'wOO'].push(g);
+      if (b1) r.move1[b1 === 'O-O' ? 'bO' : 'bOO'].push(g);
+      if (w1 || b1) r.move1.either.push(g);
+      if (w1 && b1) r.move1.both.push(g);
+      var wl = !!(g.longDir && g.cw && g.cw.dir === g.longDir), bl = !!(g.longDir && g.cb && g.cb.dir === g.longDir);
+      if (wl) r.long[g.longDir === 'O-O' ? 'wO' : 'wOO'].push(g);
+      if (bl) r.long[g.longDir === 'O-O' ? 'bO' : 'bOO'].push(g);
+      if (wl || bl) r.long.either.push(g);
+      if (wl && bl) r.long.both.push(g);
+    });
+    return r;
   }
 
   function recordFor(all, key) {
@@ -278,7 +366,7 @@
     function get(key, name) {
       if (!map.has(key)) map.set(key, {
         key: key, name: name, games: 0, w: 0, d: 0, l: 0,
-        whiteG: 0, whiteScore: 0, blackG: 0, blackScore: 0,
+        whiteG: 0, whiteW: 0, blackG: 0, blackW: 0,
         positions: new Set(), totalMoves: 0, opp: new Map()
       });
       return map.get(key);
@@ -289,8 +377,8 @@
         var pts = g.result === '1/2-1/2' ? 0.5 : ((g.result === '1-0') === t[4] ? 1 : 0);
         p.games++;
         if (pts === 1) p.w++; else if (pts === 0.5) p.d++; else p.l++;
-        if (t[4]) { p.whiteG++; p.whiteScore += pts; } else { p.blackG++; p.blackScore += pts; }
-        if (g.pos !== null) p.positions.add(g.pos);
+        if (t[4]) { p.whiteG++; if (pts === 1) p.whiteW++; } else { p.blackG++; if (pts === 1) p.blackW++; }
+        if (isTracked(g.pos)) p.positions.add(g.pos);
         p.totalMoves += g.moves;
         var o = p.opp.get(t[2]);
         if (!o) { o = { key: t[2], name: t[3], games: 0, w: 0, d: 0, l: 0 }; p.opp.set(t[2], o); }
@@ -301,8 +389,8 @@
     return Array.from(map.values()).map(function (p) {
       p.score = p.w + 0.5 * p.d;
       p.pct = p.games ? p.score / p.games : 0;
-      p.whitePct = p.whiteG ? p.whiteScore / p.whiteG : null;
-      p.blackPct = p.blackG ? p.blackScore / p.blackG : null;
+      p.whiteWinRate = p.whiteG ? p.whiteW / p.whiteG : null;
+      p.blackWinRate = p.blackG ? p.blackW / p.blackG : null;
       p.avgMoves = p.games ? p.totalMoves / p.games : 0;
       p.positionCount = p.positions.size;
       p.opponents = Array.from(p.opp.values());
@@ -313,7 +401,7 @@
   function positionStats(all) {
     var byPos = new Map();
     completed(all).forEach(function (g) {
-      if (g.pos === null) return;
+      if (!isTracked(g.pos)) return;
       var s = byPos.get(g.pos);
       if (!s) {
         s = { pos: g.pos, backRank: g.backRank, count: 0, w: 0, d: 0, b: 0, seasons: new Set(), games: [] };
@@ -329,7 +417,7 @@
       if (s.count > 1) repeated++;
       if (!max || s.count > max.count) max = s;
     });
-    return { byPos: byPos, played: byPos.size, unplayed: 960 - byPos.size, repeated: repeated, max: max };
+    return { byPos: byPos, played: byPos.size, unplayed: TOTAL_POSITIONS - byPos.size, repeated: repeated, max: max };
   }
 
   /* ---------- Saved dataset (data.json committed to the repo) ---------- */
@@ -383,15 +471,33 @@
         if (!used[id]) { used[id] = true; return id; }
       }
     }
+    var longPositions = [];
+    for (var lp = 0; lp < 960; lp++) if (longCastleDir(backRankFromNumber(lp))) longPositions.push(lp);
+    // A made-up move list: filler moves with each side's castling placed where it happens.
+    function sampleMoves(plies, pos) {
+      var list = [], dir = longCastleDir(backRankFromNumber(pos));
+      for (var q = 0; q < plies; q++) list.push(q % 2 ? 'Nc6' : 'Nf3');
+      ['w', 'b'].forEach(function (side) {
+        if (rng() > 0.85) return;
+        var m = rng() < 0.03 ? 1 : 4 + Math.floor(rng() * 14);
+        var ply = side === 'w' ? 2 * m - 1 : 2 * m;
+        var d = dir && rng() < 0.45 ? dir : (rng() < 0.5 ? 'O-O' : 'O-O-O');
+        if (ply <= plies) list[ply - 1] = d + (rng() < 0.2 ? '+' : '');
+      });
+      return list.join(' ');
+    }
     var files = [], raw = [], t0 = Date.UTC(2026, 0, 10);
+    var GROUP_NAMES = [['A', 'M'], ['B', 'CM'], ['CM', 'A']];
     for (var s = 0; s < 3; s++) {
       var file = { name: 'Season ' + (s + 1) + ' (sample).xlsx', season: 'Season ' + (s + 1) + ' (sample)', sheets: [] };
       for (var g = 0; g < 2; g++) {
         var ids = [], players = [];
-        for (var k2 = 0; k2 < 6; k2++) players.push((g * 5 + s * 2 + k2) % 12);
+        for (var k2 = 0; k2 < 6; k2++) players.push((g * 6 + s * 2 + k2) % 12);
         for (var a = 0; a < 6; a++) {
           for (var b = a + 1; b < 6; b++) {
             var pos = rng() < 0.12 ? popular[Math.floor(rng() * popular.length)] : Math.floor(rng() * 960);
+            if (rng() < 0.12) pos = longPositions[Math.floor(rng() * longPositions.length)];
+            if (EXCLUDED_POSITIONS.indexOf(pos) >= 0) pos += 1;
             for (var side = 0; side < 2; side++) {
               var wi = players[side ? b : a], bi = players[side ? a : b];
               var sw = ((wi * 7) % 12) / 12, sb = ((bi * 7) % 12) / 12;
@@ -406,6 +512,7 @@
                   black: { user: { name: names[bi], id: names[bi] } }
                 }
               };
+              game.moves = sampleMoves(game.plies, pos);
               if (r < 0.18) game.status = rng() < 0.8 ? 'draw' : 'stalemate';
               else {
                 game.winner = rng() < pw ? 'white' : 'black';
@@ -417,10 +524,11 @@
             }
           }
         }
-        file.sheets.push({ group: 'Group ' + 'AB'[g], ids: ids });
+        file.sheets.push({ group: GROUP_NAMES[s][g], ids: ids });
       }
       files.push(file);
     }
+    files.reverse(); // deliberately out of order, so the page has to sort them
     return { files: files, games: raw };
   }
 
@@ -428,8 +536,11 @@
     backRankFromNumber: backRankFromNumber, numberFromBackRank: numberFromBackRank, startFen: startFen,
     positionFromFen: positionFromFen, extractGameIds: extractGameIds, extractFromWorkbook: extractFromWorkbook,
     seasonFromFilename: seasonFromFilename, parseGamesText: parseGamesText, fetchGames: fetchGames,
+    castlesFromMoves: castlesFromMoves, longCastleDir: longCastleDir, castleStats: castleStats,
     slimGame: slimGame, buildGame: buildGame, completed: completed, groupBy: groupBy,
     aggregate: aggregate, recordFor: recordFor, playerStats: playerStats, positionStats: positionStats,
+    compareSeasons: compareSeasons, compareGroups: compareGroups,
+    EXCLUDED_POSITIONS: EXCLUDED_POSITIONS, TOTAL_POSITIONS: TOTAL_POSITIONS, isTracked: isTracked,
     generateSample: generateSample, buildDataset: buildDataset, parseDataset: parseDataset, mergeFiles: mergeFiles
   };
 });
