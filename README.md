@@ -1,4 +1,4 @@
-# Chess960 League Stats
+# 960 Circuit Stats
 
 A static page that reads season spreadsheets full of Lichess game links and reports stats for all games, each season, each group, each player, and each Chess960 starting position.
 
